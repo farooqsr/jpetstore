@@ -4,15 +4,19 @@ name: CI/CD Pipeline with Tomcat
 on:
   push:
     branches:
-         dev
+      - dev
+
+  workflow_dispatch:
 
 jobs:
+
   build:
+    name: Build Java Application
     runs-on: ubuntu-latest
 
     steps:
 
-      # 1. Checkout Source Code
+      # 1. Checkout source code
       - name: Checkout Source
         uses: actions/checkout@v4
 
@@ -24,29 +28,97 @@ jobs:
           java-version: '17'
           cache: maven
 
-      # 3. Validate
-      - name: Validate
-        run: mvn validate
-
-      # 4. Compile
-      - name: Compile
-        run: mvn compile
-
-      # 5. Test
-      - name: Test
-        run: mvn test
-
-      # 6. Package WAR
-      - name: Package
+      # 3. Build and package WAR
+      - name: Build Java Application
         run: mvn clean package
 
-      # 7. Deploy to Tomcat
-      - name: Deploy to Tomcat
+      # 4. Verify WAR file
+      - name: Verify WAR File
         run: |
-          mvn org.codehaus.cargo:cargo-maven3-plugin:1.10.13:redeploy \
-            -Dcargo.remote.url=${{ secrets.TOMCAT_URL }} \
-            -Dcargo.remote.username=${{ secrets.TOMCAT_USERNAME }} \
-            -Dcargo.remote.password=${{ secrets.TOMCAT_PASSWORD }} \
-            -Dcargo.deployable=target/*.war \
-            -Dcargo.container=tomcat9 \
-            -Dcargo.protocol=http
+          ls -lh target/
+
+          WAR_FILE=$(find target -maxdepth 1 -name "*.war" -type f | head -n 1)
+
+          if [ -z "$WAR_FILE" ]; then
+            echo "ERROR: WAR file not found!"
+            exit 1
+          fi
+
+          echo "WAR_FILE=$WAR_FILE" >> "$GITHUB_ENV"
+
+      # 5. Setup SSH Agent
+      - name: Setup SSH Agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.TOMCAT_SSH_KEY }}
+
+      # 6. Configure SSH
+      - name: Configure SSH
+        env:
+          TOMCAT_KNOWN_HOSTS: ${{ secrets.TOMCAT_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$TOMCAT_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+          chmod 600 ~/.ssh/known_hosts
+
+      # 7. Copy WAR file to EC2
+      - name: Copy WAR File to Tomcat
+        env:
+          TOMCAT_HOST: ${{ secrets.TOMCAT_HOST }}
+          TOMCAT_USER: ${{ secrets.TOMCAT_USER }}
+        run: |
+          scp -o StrictHostKeyChecking=yes \
+            "$WAR_FILE" \
+            "${TOMCAT_USER}@${TOMCAT_HOST}:/tmp/application.war"
+
+      # 8. Deploy application on Tomcat
+      - name: Deploy Application on Tomcat
+        env:
+          TOMCAT_HOST: ${{ secrets.TOMCAT_HOST }}
+          TOMCAT_USER: ${{ secrets.TOMCAT_USER }}
+        run: |
+          ssh -o StrictHostKeyChecking=yes \
+            "${TOMCAT_USER}@${TOMCAT_HOST}" \
+            'set -e
+
+             echo "Checking Tomcat directory..."
+
+             test -d /opt/tomcat/webapps
+
+             id tomcat
+
+             echo "Deploying WAR file..."
+
+             sudo install -o tomcat -g tomcat -m 0644 \
+               /tmp/application.war \
+               /opt/tomcat/webapps/ROOT.war
+
+             rm -f /tmp/application.war
+
+             echo "Restarting Tomcat..."
+
+             sudo systemctl restart tomcat
+
+             sleep 5
+
+             sudo systemctl is-active --quiet tomcat
+
+             echo "Tomcat deployment successful!"'
+
+      # 9. Verify deployment
+      - name: Verify Tomcat Deployment
+        env:
+          TOMCAT_HOST: ${{ secrets.TOMCAT_HOST }}
+          TOMCAT_USER: ${{ secrets.TOMCAT_USER }}
+        run: |
+          ssh -o StrictHostKeyChecking=yes \
+            "${TOMCAT_USER}@${TOMCAT_HOST}" \
+            'sudo systemctl status tomcat --no-pager &&
+             ls -lh /opt/tomcat/webapps/ROOT.war'
+
+      # 10. Deployment completed
+      - name: Deployment Completed
+        run: echo "Java application deployed successfully on Tomcat!"
