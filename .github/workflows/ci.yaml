@@ -1,38 +1,52 @@
-name: ci/cd pipeline to deploy to tomcat
-on: 
+
+name: CI/CD Pipeline with Tomcat
+
+on:
   push:
-    branches: master
+    branches:
+         dev
+
 jobs:
-  build-deploy:
+  build:
     runs-on: ubuntu-latest
+
     steps:
-      - name: checkout code
-        uses: actions/checkout@v3
-      
-      - name: set-up jdk
-        uses: actions/setup-java@v3
+
+      # 1. Checkout Source Code
+      - name: Checkout Source
+        uses: actions/checkout@v4
+
+      # 2. Setup Java 17
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '17'   # Updated Java version
-      
-      - name: validate with maven
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      # 3. Validate
+      - name: Validate
         run: mvn validate
 
-      - name: compile with maven
+      # 4. Compile
+      - name: Compile
         run: mvn compile
-      
-      - name: test with maven
+
+      # 5. Test
+      - name: Test
         run: mvn test
-      
-      - name: package with maven
+
+      # 6. Package WAR
+      - name: Package
         run: mvn clean package
 
-      - name: verify WAR file
-        run: ls -lh target/
-        
-      - name: Build, Test and SonarQube Scan
+      # 7. Deploy to Tomcat
+      - name: Deploy to Tomcat
         run: |
-          mvn clean verify sonar:sonar \
-            -Dsonar.projectKey=pet-store \
-            -Dsonar.host.url="${{ secrets.SONAR_HOST_URL }}" \
-            -Dsonar.login="${{ secrets.SONAR_TOKEN }}"
+          mvn org.codehaus.cargo:cargo-maven3-plugin:1.10.13:redeploy \
+            -Dcargo.remote.url=${{ secrets.TOMCAT_URL }} \
+            -Dcargo.remote.username=${{ secrets.TOMCAT_USERNAME }} \
+            -Dcargo.remote.password=${{ secrets.TOMCAT_PASSWORD }} \
+            -Dcargo.deployable=target/*.war \
+            -Dcargo.container=tomcat9 \
+            -Dcargo.protocol=http
