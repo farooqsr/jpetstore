@@ -1,4 +1,4 @@
-name: CI/CD Pipeline with Tomcat
+name: CI/CD Pipeline with SonarQube
 
 on:
   push:
@@ -6,7 +6,9 @@ on:
       - master
 
 jobs:
+
   build:
+
     runs-on: ubuntu-latest
 
     steps:
@@ -14,6 +16,7 @@ jobs:
       # 1. Checkout Source Code
       - name: Checkout Source
         uses: actions/checkout@v4
+
 
       # 2. Setup Java 17
       - name: Setup Java 17
@@ -23,36 +26,34 @@ jobs:
           java-version: '17'
           cache: maven
 
+
       # 3. Validate
       - name: Validate
         run: mvn validate
+
 
       # 4. Compile
       - name: Compile
         run: mvn compile
 
+
       # 5. Test
       - name: Test
         run: mvn test
+
 
       # 6. Package
       - name: Package
         run: mvn package
 
-      # 7. Verify WAR File
-      - name: Verify WAR
-        run: |
-          ls -lh target/*.war
-          test -f target/*.war
 
-      # 8. Deploy WAR to Tomcat
-      - name: Deploy to Tomcat
+      # 7. SonarQube Scan
+      - name: SonarQube Scan
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
         run: |
-          curl --fail --show-error \
-          --user "${{ secrets.TOMCAT_USERNAME }}:${{ secrets.TOMCAT_PASSWORD }}" \
-          --upload-file target/*.war \
-          "${{ secrets.TOMCAT_URL }}/manager/text/deploy?path=/myapp&update=true"
-
-      # 9. Deployment Status
-      - name: Deployment Success
-        run: echo "Application deployed successfully!"
+          mvn org.sonarsource.scanner.maven:sonar-maven-plugin:5.7.0.6970:sonar \
+            -Dsonar.projectKey=jpet \
+            -Dsonar.projectName=Jpetstore \
+            -Dsonar.host.url="$SONAR_HOST_URL" \
